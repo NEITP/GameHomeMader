@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
+    branches: [master]
   pull_request:
+    branches: [master]
 
 jobs:
   test:
@@ -33,4 +35,4 @@ jobs:
         run: ruff check server client tests
 
       - name: Run tests with Pytest
-        run: QT_QPA_PLATFORM=offscreen pytest -v
+        run: QT_QPA_PLATFORM=offscreen python -m pytest -v
