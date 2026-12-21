@@ -1,0 +1,17 @@
+[project]
+name = "games-traders"
+version = "1.0.0"
+description = "Desktop Game Store and Library built with Flask, PostgreSQL/SQLite, and PySide6"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { file = "LICENSE" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
