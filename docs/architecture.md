@@ -8,19 +8,33 @@ Games Traders uses a clean two-tier architecture separating a **PySide6 desktop 
 - **API Server (`server/`):** Constructed via the `create_app(config=None)` factory in `server/app.py` with modular Blueprints under `server/routes/` (`health`, `auth`, `users`, `games`, `library`, `cart`, `payments`, `transactions`). Configuration is loaded from environment variables (and `.env`) via `python-dotenv` in `server/config.py`.
 - **Database Layer (`server/db.py` & `database/`):** Abstracts PostgreSQL (`psycopg2` with `%s` placeholders) and SQLite (`sqlite3` with `?` placeholders) behind transactional context managers that commit on success, roll back on error, and always close connections. On startup, schema creation and idempotent demo seeding (`SEED_DEMO_DATA=true`) run automatically for zero-config local execution.
 
-## Entity-Relationship Diagram
+## Entity-Relationship Diagram (9 Tables)
 
 ```mermaid
 erDiagram
+    users ||--o{ revoked_tokens : revokes
     users ||--o{ transactions : places
     games ||--o{ transactions : included_in
     transactions ||--o| payments : settled_by
+    users ||--o{ wishlists : saves
+    games ||--o{ wishlists : saved_in
+    users ||--o{ reviews : writes
+    games ||--o{ reviews : rated_by
+    coupons ||--o{ coupon_redemptions : redeemed_via
+    users ||--o{ coupon_redemptions : claims
 
     users {
         INTEGER id PK
         VARCHAR_255 name
         VARCHAR_255 email UK
         VARCHAR_255 password
+        INTEGER token_version
+    }
+
+    revoked_tokens {
+        VARCHAR_64 token_hash PK
+        INTEGER user_id FK
+        TIMESTAMP revoked_at
     }
 
     games {
@@ -49,8 +63,96 @@ erDiagram
         INTEGER transaction_id FK, UK
         VARCHAR_64 payment_method
         INTEGER amount
+        INTEGER discount_amount
+        VARCHAR_64 coupon_code
         VARCHAR_255 transaction_id_number UK
     }
+
+    wishlists {
+        INTEGER id PK
+        INTEGER user_id FK
+        INTEGER game_id FK
+        TIMESTAMP created_at
+    }
+
+    reviews {
+        INTEGER id PK
+        INTEGER user_id FK
+        INTEGER game_id FK
+        INTEGER rating
+        TEXT comment
+        TIMESTAMP created_at
+        TIMESTAMP updated_at
+    }
+
+    coupons {
+        INTEGER id PK
+        VARCHAR_64 code UK
+        VARCHAR_16 discount_type
+        INTEGER discount_value
+        INTEGER min_order_amount
+        INTEGER max_uses
+        INTEGER used_count
+        TIMESTAMP expires_at
+        INTEGER active
+    }
+
+    coupon_redemptions {
+        INTEGER id PK
+        INTEGER coupon_id FK
+        INTEGER user_id FK
+        INTEGER discount_amount
+        TIMESTAMP redeemed_at
+    }
+```
+
+## Authentication, Revocation & Rate-Limiting Flow
+
+```mermaid
+sequenceDiagram
+    participant C as "PySide6 Client"
+    participant API as "Flask API (/api/auth/*)"
+    participant RL as "AuthRateLimiter"
+    participant DB as "SQLite / PostgreSQL"
+
+    C->>API: "POST /api/auth/login"
+    API->>RL: "check_and_record(ip, 'login')"
+    alt "Rate limit exceeded"
+        RL-->>API: "retry_after seconds"
+        API-->>C: "429 Too Many Requests + Retry-After"
+    else "Allowed"
+        API->>DB: "SELECT user + token_version"
+        API->>API: "verify scrypt hash + sign Bearer token (tv, jti)"
+        API-->>C: "200 OK { token, user }"
+    end
+    C->>API: "PUT /api/users/me (password change)"
+    API->>DB: "UPDATE password, token_version = token_version + 1"
+    API-->>C: "200 OK { user, token (new tv) }"
+    C->>API: "POST /api/auth/logout"
+    API->>DB: "INSERT INTO revoked_tokens (sha256(token))"
+    API-->>C: "200 OK (subsequent reuse -> 401)"
+```
+
+## Atomic Checkout & Coupon Redemption Flow
+
+```mermaid
+sequenceDiagram
+    participant C as "PySide6 Client"
+    participant API as "POST /api/payments/checkout"
+    participant DB as "Single DB Transaction"
+
+    C->>API: "{ payment_method, coupon_code }"
+    API->>DB: "BEGIN (SELECT pending transactions FOR UPDATE on PG)"
+    API->>DB: "evaluate_coupon (active, expiry, max_uses, min_order, single-use)"
+    API->>API: "Distribute integer discount across items"
+    loop "For each pending game"
+        API->>DB: "INSERT INTO payments (amount, discount_amount, coupon_code, UUID)"
+        API->>DB: "UPDATE transactions SET status = 'completed'"
+        API->>DB: "DELETE FROM wishlists (user_id, game_id)"
+    end
+    API->>DB: "INSERT INTO coupon_redemptions + UPDATE coupons.used_count"
+    API->>DB: "COMMIT"
+    API-->>C: "201 Created { subtotal, discount_amount, total_paid, payments }"
 ```
 
 Notes on constraints and integrity:

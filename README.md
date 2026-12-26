@@ -11,22 +11,37 @@ A full-stack desktop game storefront and library built with **PySide6**, **Flask
 
 ## Key Features
 
-- **Authentication & Security:** Account registration and login backed by Werkzeug password hashing and `itsdangerous` signed Bearer tokens (`Authorization: Bearer <token>`). Password hashes are never returned by the API.
-- **Store Browsing & Discovery:** Case-insensitive server-side search across title, genre, and description, genre filtering, and optional hiding of already-owned titles in a scrollable dynamic grid.
-- **Game Detail View:** Artwork preview, genre tag, formatted VND pricing, full description, trailer link launcher (validated `http`/`https` schemes), and contextual **Add to Cart**, **In Cart**, or **Play** actions.
-- **Cart & Atomic Checkout:** Add or remove pending games with duplicate and ownership guards, live sidebar item badge, payment method selection (`Cash`, `Credit Card`, `PayPal`, `Visa`), and atomic checkout that records payment receipts with UUID transaction numbers and moves titles into the user's library.
-- **Personal Library:** Dedicated searchable library showing games with completed transactions for the signed-in user only.
-- **Profile Management:** Edit display name, email, and optional password with duplicate-email validation and local avatar display.
+- **Authentication & Security:** Registration, login, and server-side **token revocation** (`POST /api/auth/logout` + `revoked_tokens`), automatic session invalidation via `token_version` rotation on password change, thread-safe sliding-window brute-force rate limiting (`429` + `Retry-After`), `scrypt` password hashing, HTTP security headers (`nosniff`, `DENY`, `no-referrer`, `no-store`), and `100%` parameterized SQL.
+- **Store Browsing & Discovery:** Server-side search across title/genre/description, genre & price-range filtering, **sorting** (`Featured`, `Price: Low/High`, `Name A–Z`, `Top Rated`), optional pagination, and optional hiding of owned titles.
+- **Game Detail & Verified Reviews:** Artwork preview, genre tag, star rating summary, trailer link launcher (validated `http`/`https`), wishlist toggle, and **verified-owner community reviews** (create/update/delete, `403` for unowned games).
+- **Wishlist, Cart, Promo Coupons & Atomic Checkout:** Dedicated **Wishlist** page with one-click **Move to Cart**, persistent **Cart** with **Clear Cart** and **promo code validation** (`WELCOME10`, `GAMER100K`, `VIP20`, rejecting expired `EXPIRED50`), atomic checkout distributing integer discounts across payments and clearing purchased titles from the wishlist.
+- **Orders, Receipts, Library & Profile Analytics:** Dedicated **Order History** page with downloadable/copyable **Markdown receipts**, searchable **Library**, **Profile** with 2×3 real spending analytics (**Total Spent**, **Wishlist**, **Top Genre**, **Orders**), and **Dark ↔ Light theme toggle**.
+- **OpenAPI 3.1, Benchmarks & Hardened Docker:** Interactive Swagger UI at `/api/docs` (schema exported to [`docs/openapi.json`](docs/openapi.json)), non-root slim Docker image (`requirements-server.txt`, no `PySide6`), live full-stack E2E tests, and **k6** load test reports.
 
 ## Screenshots
 
-| Login | Store |
+| Store | Game Detail & Reviews |
 | :---: | :---: |
-| ![Login screen](docs/screenshots/login.png) | ![Store view](docs/screenshots/store.png) |
+| ![Store view](docs/screenshots/store.png) | ![Detail view](docs/screenshots/detail.png) |
 
-| Cart & Checkout | Library |
+| Wishlist | Cart & Promo Coupon |
 | :---: | :---: |
-| ![Cart view](docs/screenshots/cart.png) | ![Library view](docs/screenshots/library.png) |
+| ![Wishlist view](docs/screenshots/wishlist.png) | ![Cart view](docs/screenshots/cart.png) |
+
+| Order History | Profile & Analytics |
+| :---: | :---: |
+| ![Orders view](docs/screenshots/orders.png) | ![Profile view](docs/screenshots/profile.png) |
+
+| Login | Library |
+| :---: | :---: |
+| ![Login screen](docs/screenshots/login.png) | ![Library view](docs/screenshots/library.png) |
+
+## Documentation & Benchmarks
+
+- [`docs/architecture.md`](docs/architecture.md): 9-table ER diagram, Auth/Revocation/Rate-Limit sequence diagram, Atomic Checkout + Coupon flow, and security model.
+- [`docs/openapi.json`](docs/openapi.json): OpenAPI 3.1 specification covering all 22 API paths (live Swagger UI at `http://127.0.0.1:5000/api/docs`).
+- [`docs/performance-benchmark.md`](docs/performance-benchmark.md): Single-process SQLite API latency (p50/p95/p99) and k6 concurrent load test (`20 VUs`, `5,473` requests, `266.63 req/s`, `0.00%` error).
+- [`docs/defense-runbook.md`](docs/defense-runbook.md): Deployment guide, `--extended` 15-game seed demo, 10–12 min defense script, and live security checks.
 
 ## Architecture Overview
 

@@ -1,0 +1,771 @@
+{
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "bearerFormat": "itsdangerous-signed-token",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Full-stack desktop game store & library REST API with Bearer authentication, token revocation, rate limiting, wishlists, verified-owner reviews, atomic checkout with promo coupons, spending analytics, and Markdown receipts.",
+    "title": "Games Traders REST API",
+    "version": "1.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/auth/login": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated"
+          },
+          "401": {
+            "description": "Invalid credentials"
+          },
+          "429": {
+            "description": "Rate limit exceeded"
+          }
+        },
+        "summary": "Authenticate credentials and issue a Bearer token",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Logged out"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Revoke the active Bearer token server-side",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Current user profile"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Return the currently authenticated user",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/register": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Account created"
+          },
+          "400": {
+            "description": "Validation error"
+          },
+          "409": {
+            "description": "Email already registered"
+          },
+          "429": {
+            "description": "Rate limit exceeded"
+          }
+        },
+        "summary": "Register a new player account and issue a Bearer token",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/cart": {
+      "delete": {
+        "responses": {
+          "200": {
+            "description": "Cart cleared"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Clear all pending items from the cart",
+        "tags": [
+          "Cart"
+        ]
+      },
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Cart items and total"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List pending cart items and subtotal",
+        "tags": [
+          "Cart"
+        ]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Added to cart"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Add an unowned game to the cart",
+        "tags": [
+          "Cart"
+        ]
+      }
+    },
+    "/api/cart/{game_id}": {
+      "delete": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed from cart"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Remove a single game from the cart",
+        "tags": [
+          "Cart"
+        ]
+      }
+    },
+    "/api/coupons": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Active coupons"
+          }
+        },
+        "summary": "List active, non-expired public promo codes",
+        "tags": [
+          "Coupons"
+        ]
+      }
+    },
+    "/api/coupons/validate": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Discount quote"
+          },
+          "400": {
+            "description": "Expired, inactive, or minimum not met"
+          },
+          "409": {
+            "description": "Already redeemed or usage limit reached"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Validate a promo code against the user's cart subtotal",
+        "tags": [
+          "Coupons"
+        ]
+      }
+    },
+    "/api/games": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "genre",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "exclude_owned",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_price",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_price",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching games and total count"
+          }
+        },
+        "summary": "List games with search, genre, price range, sort, and pagination",
+        "tags": [
+          "Games"
+        ]
+      }
+    },
+    "/api/games/{game_id}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Game details"
+          },
+          "404": {
+            "description": "Game not found"
+          }
+        },
+        "summary": "Fetch full game detail including rating and wishlist flags",
+        "tags": [
+          "Games"
+        ]
+      }
+    },
+    "/api/games/{game_id}/reviews": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Reviews list and aggregate rating"
+          }
+        },
+        "summary": "List community reviews and average rating for a game",
+        "tags": [
+          "Reviews"
+        ]
+      },
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Review updated"
+          },
+          "201": {
+            "description": "Review created"
+          },
+          "403": {
+            "description": "Game must be owned first"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Create or update a verified-owner review for a game",
+        "tags": [
+          "Reviews"
+        ]
+      }
+    },
+    "/api/games/{game_id}/reviews/me": {
+      "delete": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Review deleted"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Delete the authenticated user's review for a game",
+        "tags": [
+          "Reviews"
+        ]
+      }
+    },
+    "/api/health": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Healthy"
+          }
+        },
+        "summary": "Check API and database connectivity",
+        "tags": [
+          "Health"
+        ]
+      }
+    },
+    "/api/library": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owned games"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List games owned by the authenticated player",
+        "tags": [
+          "Library"
+        ]
+      }
+    },
+    "/api/payments/checkout": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Checkout completed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Complete atomic checkout with optional promo coupon",
+        "tags": [
+          "Payments"
+        ]
+      }
+    },
+    "/api/transactions": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Transactions list"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List transaction history for the authenticated player",
+        "tags": [
+          "Transactions"
+        ]
+      }
+    },
+    "/api/transactions/{tx_id}/receipt": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tx_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "enum": [
+                "json",
+                "markdown"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Receipt payload"
+          },
+          "404": {
+            "description": "Completed transaction not found"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Download a completed order receipt in JSON or Markdown",
+        "tags": [
+          "Transactions"
+        ]
+      }
+    },
+    "/api/users/me": {
+      "put": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated profile (includes fresh token if pw set)"
+          },
+          "409": {
+            "description": "Email already in use"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Update profile fields and rotate tokens on password change",
+        "tags": [
+          "Users"
+        ]
+      }
+    },
+    "/api/users/me/stats": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "User statistics"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Return spending analytics, counts, and favorite genre",
+        "tags": [
+          "Users"
+        ]
+      }
+    },
+    "/api/wishlist": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Wishlist items"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List games saved in the user's wishlist",
+        "tags": [
+          "Wishlist"
+        ]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Added to wishlist"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Add an unowned game to the user's wishlist",
+        "tags": [
+          "Wishlist"
+        ]
+      }
+    },
+    "/api/wishlist/{game_id}": {
+      "delete": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed from wishlist"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Remove a game from the user's wishlist",
+        "tags": [
+          "Wishlist"
+        ]
+      }
+    },
+    "/api/wishlist/{game_id}/move-to-cart": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "game_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Moved to cart"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Atomically move a wishlisted game to the cart",
+        "tags": [
+          "Wishlist"
+        ]
+      }
+    }
+  },
+  "tags": [
+    {
+      "description": "Service and database health checks.",
+      "name": "Health"
+    },
+    {
+      "description": "Registration, login, token revocation, and session.",
+      "name": "Auth"
+    },
+    {
+      "description": "Profile management and spending analytics.",
+      "name": "Users"
+    },
+    {
+      "description": "Catalog search, filtering, sorting, and detail.",
+      "name": "Games"
+    },
+    {
+      "description": "Owned titles for the authenticated player.",
+      "name": "Library"
+    },
+    {
+      "description": "Saved games and move-to-cart actions.",
+      "name": "Wishlist"
+    },
+    {
+      "description": "Verified-owner ratings and reviews.",
+      "name": "Reviews"
+    },
+    {
+      "description": "Persistent shopping cart backed by pending orders.",
+      "name": "Cart"
+    },
+    {
+      "description": "Active promo codes and cart discount quotes.",
+      "name": "Coupons"
+    },
+    {
+      "description": "Atomic checkout with optional promo coupon.",
+      "name": "Payments"
+    },
+    {
+      "description": "Order history and receipt exports.",
+      "name": "Transactions"
+    }
+  ]
+}

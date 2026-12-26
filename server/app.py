@@ -10,6 +10,7 @@ from werkzeug.exceptions import HTTPException
 from server.auth import AuthRateLimiter
 from server.config import load_config
 from server.db import Database
+from server.openapi import openapi_bp
 from server.routes import (
     auth_bp,
     cart_bp,
@@ -56,10 +57,19 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         if request.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
+        if request.path == "/api/docs":
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; "
+                "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                "img-src 'self' data: https://cdn.jsdelivr.net; "
+                "connect-src 'self'"
+            )
         return response
 
     for blueprint in (
         health_bp,
+        openapi_bp,
         auth_bp,
         users_bp,
         games_bp,
