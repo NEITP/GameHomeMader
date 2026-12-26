@@ -26,8 +26,18 @@ CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     email TEXT NOT NULL UNIQUE,
-    password TEXT NOT NULL
+    password TEXT NOT NULL,
+    token_version INTEGER NOT NULL DEFAULT 1
 );
+
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    revoked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_revoked_tokens_user_id ON revoked_tokens (user_id);
 
 CREATE TABLE IF NOT EXISTS games (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -295,17 +305,26 @@ class Database:
         finally:
             raw_conn.close()
 
+    def _ensure_sqlite_migrations(self, raw_conn: sqlite3.Connection) -> None:
+        cols = {row["name"] for row in raw_conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "token_version" not in cols:
+            raw_conn.execute(
+                "ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1"
+            )
+
     def init_schema(self) -> None:
         """Create tables and indexes if they do not already exist."""
         if self.db_type == "sqlite":
             if self._memory_conn is not None:
                 with self._memory_lock:
                     self._memory_conn.executescript(SQLITE_SCHEMA)
+                    self._ensure_sqlite_migrations(self._memory_conn)
                     self._memory_conn.execute("PRAGMA foreign_keys = ON")
                 return
             raw_conn = self._open_raw_connection()
             try:
                 raw_conn.executescript(SQLITE_SCHEMA)
+                self._ensure_sqlite_migrations(raw_conn)
                 raw_conn.execute("PRAGMA foreign_keys = ON")
             finally:
                 raw_conn.close()
@@ -315,6 +334,11 @@ class Database:
         with self.transaction() as conn:
             cursor = conn.execute(schema_sql)
             cursor.close()
+            alter_cur = conn.execute(
+                "ALTER TABLE users "
+                "ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1"
+            )
+            alter_cur.close()
 
     def seed_demo_data(self) -> dict[str, int]:
         """Idempotently populate demo users, games, completed transactions, and payments."""

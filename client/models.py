@@ -138,12 +138,16 @@ class Transaction:
     status: str
     created_at: str = ""
     updated_at: str = ""
+    game_name: str = ""
+    payment_method: str = ""
+    transaction_id_number: str = ""
     game: Game | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Transaction:
         raw_game = data.get("game")
         game = Game.from_dict(raw_game) if isinstance(raw_game, dict) else None
+        game_name = str(data.get("game_name") or (game.name if game else ""))
         return cls(
             id=int(data.get("id", 0)),
             user_id=int(data.get("user_id", 0)),
@@ -152,5 +156,8 @@ class Transaction:
             status=str(data.get("status", "")),
             created_at=str(data.get("created_at") or ""),
             updated_at=str(data.get("updated_at") or ""),
+            game_name=game_name,
+            payment_method=str(data.get("payment_method") or ""),
+            transaction_id_number=str(data.get("transaction_id_number") or ""),
             game=game,
         )

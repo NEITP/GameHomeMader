@@ -126,7 +126,12 @@ class ApiClient:
         return self.current_user
 
     def logout(self) -> None:
-        """Clear local authentication state."""
+        """Revoke the server session (best effort) and clear local authentication state."""
+        if self.token:
+            try:
+                self._request("POST", "/api/auth/logout", auth_required=True)
+            except ApiError:
+                pass
         self.token = None
         self.current_user = None
 
@@ -159,6 +164,8 @@ class ApiClient:
         user_data = data.get("user")
         if not isinstance(user_data, dict):
             raise ApiError("Invalid profile update response from server.")
+        if data.get("token"):
+            self.token = str(data["token"])
         self.current_user = User.from_dict(user_data)
         return self.current_user
 
@@ -219,6 +226,11 @@ class ApiClient:
         """Remove a game from the authenticated user's cart."""
         data = self._request("DELETE", f"/api/cart/{int(game_id)}", auth_required=True)
         return int(data.get("removed_game_id", game_id))
+
+    def clear_cart(self) -> int:
+        """Remove all pending items from the authenticated user's cart."""
+        data = self._request("DELETE", "/api/cart", auth_required=True)
+        return int(data.get("cleared_count", 0))
 
     def checkout(self, payment_method: str) -> CheckoutResult:
         """Complete checkout for all pending items in the user's cart."""

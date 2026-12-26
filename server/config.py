@@ -25,6 +25,8 @@ class Config:
     DATABASE_URL: str
     SECRET_KEY: str
     TOKEN_EXPIRES_SECONDS: int
+    AUTH_RATE_LIMIT: int
+    AUTH_RATE_WINDOW_SECONDS: int
     FLASK_HOST: str
     FLASK_PORT: int
     FLASK_DEBUG: bool
@@ -39,6 +41,8 @@ def load_config(overrides: Mapping[str, Any] | None = None) -> Config:
         "DATABASE_URL": os.getenv("DATABASE_URL") or "sqlite:///gamestraders.db",
         "SECRET_KEY": os.getenv("SECRET_KEY") or secrets.token_hex(32),
         "TOKEN_EXPIRES_SECONDS": int(os.getenv("TOKEN_EXPIRES_SECONDS") or "86400"),
+        "AUTH_RATE_LIMIT": int(os.getenv("AUTH_RATE_LIMIT") or "20"),
+        "AUTH_RATE_WINDOW_SECONDS": int(os.getenv("AUTH_RATE_WINDOW_SECONDS") or "60"),
         "FLASK_HOST": os.getenv("FLASK_HOST") or "127.0.0.1",
         "FLASK_PORT": int(os.getenv("FLASK_PORT") or "5000"),
         "FLASK_DEBUG": _parse_bool(os.getenv("FLASK_DEBUG"), default=False),
@@ -49,7 +53,12 @@ def load_config(overrides: Mapping[str, Any] | None = None) -> Config:
         for key, val in overrides.items():
             if key in {"FLASK_DEBUG", "SEED_DEMO_DATA"}:
                 values[key] = _parse_bool(val, default=values[key])
-            elif key in {"FLASK_PORT", "TOKEN_EXPIRES_SECONDS"}:
+            elif key in {
+                "FLASK_PORT",
+                "TOKEN_EXPIRES_SECONDS",
+                "AUTH_RATE_LIMIT",
+                "AUTH_RATE_WINDOW_SECONDS",
+            }:
                 values[key] = int(val)
             else:
                 values[key] = val

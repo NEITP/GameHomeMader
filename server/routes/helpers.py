@@ -11,6 +11,7 @@ from server.db import DatabaseConnection, format_timestamp
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MIN_PASSWORD_LENGTH = 6
+MAX_PASSWORD_LENGTH = 128
 MAX_FIELD_LENGTH = 255
 
 
@@ -50,6 +51,8 @@ def validate_password(value: Any) -> tuple[str | None, str | None]:
         return None, "Password must be a string"
     if len(value) < MIN_PASSWORD_LENGTH:
         return None, f"Password must be at least {MIN_PASSWORD_LENGTH} characters"
+    if len(value) > MAX_PASSWORD_LENGTH:
+        return None, f"Password must be at most {MAX_PASSWORD_LENGTH} characters"
     return value, None
 
 

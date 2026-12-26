@@ -98,6 +98,19 @@ def add_to_cart():
     return jsonify({"item": item}), 201
 
 
+@cart_bp.delete("")
+@require_auth
+def clear_cart():
+    user_id = int(g.current_user["id"])
+    db = current_app.extensions["db"]
+    with db.transaction() as conn:
+        cleared = conn.execute_rowcount(
+            "DELETE FROM transactions WHERE user_id = ? AND status = 'pending'",
+            (user_id,),
+        )
+    return jsonify({"cleared_count": cleared}), 200
+
+
 @cart_bp.delete("/<int:game_id>")
 @require_auth
 def remove_from_cart(game_id: int):

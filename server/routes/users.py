@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from flask import Blueprint, current_app, g, jsonify
 
-from server.auth import hash_password, require_auth
+from server.auth import generate_token, hash_password, require_auth
 from server.db import is_integrity_error
 from server.routes.helpers import (
     error_response,
@@ -65,7 +65,8 @@ def update_me():
 
             if new_password_hash is not None:
                 conn.execute_rowcount(
-                    "UPDATE users SET name = ?, email = ?, password = ? WHERE id = ?",
+                    "UPDATE users SET name = ?, email = ?, password = ?, "
+                    "token_version = token_version + 1 WHERE id = ?",
                     (new_name, new_email, new_password_hash, user_id),
                 )
             else:
@@ -75,7 +76,7 @@ def update_me():
                 )
 
             updated = conn.fetchone(
-                "SELECT id, name, email FROM users WHERE id = ?",
+                "SELECT id, name, email, token_version FROM users WHERE id = ?",
                 (user_id,),
             )
     except Exception as exc:
@@ -83,4 +84,9 @@ def update_me():
             return error_response("Email is already in use", 409)
         raise
 
-    return jsonify({"user": serialize_user(updated)}), 200
+    response_payload: dict[str, object] = {"user": serialize_user(updated)}
+    if new_password_hash is not None:
+        response_payload["token"] = generate_token(
+            user_id, token_version=int(updated.get("token_version", 1))
+        )
+    return jsonify(response_payload), 200

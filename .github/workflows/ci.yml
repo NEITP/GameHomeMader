@@ -1,10 +1,6 @@
 name: CI
 
-on:
-  push:
-    branches: [master]
-  pull_request:
-    branches: [master]
+on: [push, pull_request]
 
 jobs:
   test:
@@ -36,3 +32,6 @@ jobs:
 
       - name: Run tests with Pytest
         run: QT_QPA_PLATFORM=offscreen python -m pytest -v
+
+      - name: Validate Docker image build
+        run: docker build -t gamestraders-ci .

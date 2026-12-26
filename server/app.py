@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 from werkzeug.exceptions import HTTPException
 
+from server.auth import AuthRateLimiter
 from server.config import load_config
 from server.db import Database
 from server.routes import (
@@ -29,6 +30,8 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
     app.config["SECRET_KEY"] = cfg.SECRET_KEY
     app.config["DATABASE_URL"] = cfg.DATABASE_URL
     app.config["TOKEN_EXPIRES_SECONDS"] = cfg.TOKEN_EXPIRES_SECONDS
+    app.config["AUTH_RATE_LIMIT"] = cfg.AUTH_RATE_LIMIT
+    app.config["AUTH_RATE_WINDOW_SECONDS"] = cfg.AUTH_RATE_WINDOW_SECONDS
     app.config["FLASK_HOST"] = cfg.FLASK_HOST
     app.config["FLASK_PORT"] = cfg.FLASK_PORT
     app.config["FLASK_DEBUG"] = cfg.FLASK_DEBUG
@@ -41,6 +44,16 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
     if cfg.SEED_DEMO_DATA:
         db.seed_demo_data()
     app.extensions["db"] = db
+    app.extensions["auth_rate_limiter"] = AuthRateLimiter()
+
+    @app.after_request
+    def apply_security_headers(response):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        if request.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     for blueprint in (
         health_bp,
