@@ -75,6 +75,9 @@ def serialize_game(
     *,
     owned: bool = False,
     in_cart: bool = False,
+    wishlisted: bool = False,
+    average_rating: float | None = None,
+    review_count: int = 0,
 ) -> dict[str, Any]:
     return {
         "id": int(row["id"]),
@@ -87,6 +90,9 @@ def serialize_game(
         "videos": row["videos"],
         "owned": bool(owned),
         "in_cart": bool(in_cart),
+        "wishlisted": bool(wishlisted),
+        "average_rating": round(float(average_rating), 2) if average_rating is not None else None,
+        "review_count": int(review_count),
     }
 
 
@@ -132,3 +138,23 @@ def get_user_game_status(
         elif row["status"] == "pending":
             cart_ids.add(game_id)
     return owned_ids, cart_ids
+
+
+def get_user_wishlist_ids(conn: DatabaseConnection, user_id: int | None) -> set[int]:
+    """Return game IDs currently in the user's wishlist."""
+    if user_id is None:
+        return set()
+    rows = conn.fetchall("SELECT game_id FROM wishlists WHERE user_id = ?", (user_id,))
+    return {int(row["game_id"]) for row in rows}
+
+
+def get_games_rating_stats(conn: DatabaseConnection) -> dict[int, tuple[float, int]]:
+    """Return {game_id: (average_rating, review_count)} across all reviewed games."""
+    rows = conn.fetchall(
+        "SELECT game_id, AVG(rating) AS avg_rating, COUNT(*) AS review_count "
+        "FROM reviews GROUP BY game_id"
+    )
+    stats: dict[int, tuple[float, int]] = {}
+    for row in rows:
+        stats[int(row["game_id"])] = (float(row["avg_rating"]), int(row["review_count"]))
+    return stats

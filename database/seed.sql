@@ -47,3 +47,18 @@ SELECT setval(pg_get_serial_sequence('users', 'id'), COALESCE((SELECT MAX(id) FR
 SELECT setval(pg_get_serial_sequence('games', 'id'), COALESCE((SELECT MAX(id) FROM games), 1), true);
 SELECT setval(pg_get_serial_sequence('transactions', 'id'), COALESCE((SELECT MAX(id) FROM transactions), 1), true);
 SELECT setval(pg_get_serial_sequence('payments', 'id'), COALESCE((SELECT MAX(id) FROM payments), 1), true);
+
+INSERT INTO coupons (code, discount_type, discount_value, min_order_amount, max_uses, used_count, expires_at, active)
+VALUES
+    ('WELCOME10', 'percent', 10, 0, 500, 0, '2099-12-31 23:59:59', 1),
+    ('GAMER100K', 'fixed', 100000, 500000, 200, 0, '2099-12-31 23:59:59', 1),
+    ('VIP20', 'percent', 20, 1500000, 100, 0, '2099-12-31 23:59:59', 1),
+    ('EXPIRED50', 'percent', 50, 0, 100, 0, '2020-01-01 00:00:00', 1)
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO reviews (user_id, game_id, rating, comment, created_at, updated_at)
+VALUES
+    (1, 1, 5, 'Kinh điển thế giới mở, chơi lại vẫn cực kỳ cuốn hút.', '2023-08-03 10:00:00', '2023-08-03 10:00:00'),
+    (2, 2, 4, 'Đồ họa và cốt truyện Night City rất ấn tượng.', '2023-08-04 10:00:00', '2023-08-04 10:00:00'),
+    (3, 3, 5, 'Hành động mãn nhãn, kết thúc cảm xúc cho Kratos và Atreus.', '2023-08-05 10:00:00', '2023-08-05 10:00:00')
+ON CONFLICT (user_id, game_id) DO NOTHING;

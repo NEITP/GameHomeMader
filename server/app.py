@@ -13,12 +13,15 @@ from server.db import Database
 from server.routes import (
     auth_bp,
     cart_bp,
+    coupons_bp,
     games_bp,
     health_bp,
     library_bp,
     payments_bp,
+    reviews_bp,
     transactions_bp,
     users_bp,
+    wishlist_bp,
 )
 
 
@@ -61,7 +64,10 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
         users_bp,
         games_bp,
         library_bp,
+        wishlist_bp,
+        reviews_bp,
         cart_bp,
+        coupons_bp,
         payments_bp,
         transactions_bp,
     ):
