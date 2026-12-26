@@ -7,8 +7,10 @@ from urllib.parse import urlparse
 from PySide6.QtCore import QSize, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -17,6 +19,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -26,12 +29,15 @@ from PySide6.QtWidgets import (
 )
 
 from client.api_client import PAYMENT_METHODS, ApiClient, ApiError
-from client.models import CartItem, Game, User, format_vnd
-from client.ui.theme import ASSETS_DIR, DARK_THEME_QSS
+from client.models import CartItem, Game, Transaction, User, WishlistItem, format_vnd
+from client.ui.theme import ASSETS_DIR, DARK_THEME_QSS, LIGHT_THEME_QSS
 from client.ui.widgets import (
     BrandMark,
     CartItemRow,
     GameCard,
+    OrderHistoryRow,
+    ReviewRow,
+    WishlistItemRow,
     build_status_badge,
     circular_avatar_pixmap,
     load_game_pixmap,
@@ -76,8 +82,12 @@ class MainWindow(QMainWindow):
         self._current_user: User | None = None
         self._store_games: list[Game] = []
         self._library_games: list[Game] = []
+        self._wishlist_items: list[WishlistItem] = []
+        self._orders: list[Transaction] = []
         self._cart_items: list[CartItem] = []
         self._cart_total: int = 0
+        self._applied_coupon_code: str = ""
+        self._applied_discount: int = 0
         self._completed_orders_count: int = 0
         self._selected_game: Game | None = None
         self._active_section: str = "store"
@@ -85,6 +95,7 @@ class MainWindow(QMainWindow):
         self._known_genres: set[str] = set()
         self._store_columns: int = 3
         self._library_columns: int = 3
+        self._theme_mode: str = "dark"
 
         self.setWindowTitle("Games Traders")
         self.resize(1200, 760)
@@ -374,6 +385,7 @@ class MainWindow(QMainWindow):
 
         self.nav_store_btn = self._make_nav_button("Store", "home.svg")
         self.nav_library_btn = self._make_nav_button("Library", "book-open.svg")
+        self.nav_wishlist_btn = self._make_nav_button("Wishlist", "tag.svg")
 
         # Cart row overlays live count badge cleanly at right edge
         cart_wrap = QWidget()
@@ -388,14 +400,24 @@ class MainWindow(QMainWindow):
         self.cart_badge_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.cart_badge_label.hide()
 
+        self.nav_orders_btn = self._make_nav_button("Orders", "credit-card.svg")
         self.nav_profile_btn = self._make_nav_button("Profile", "user.svg")
 
         s_lay.addWidget(self.nav_store_btn)
         s_lay.addWidget(self.nav_library_btn)
+        s_lay.addWidget(self.nav_wishlist_btn)
         s_lay.addWidget(cart_wrap)
+        s_lay.addWidget(self.nav_orders_btn)
         s_lay.addWidget(self.nav_profile_btn)
 
         s_lay.addStretch(1)
+
+        self.theme_toggle_btn = QPushButton("  Light Theme")
+        self.theme_toggle_btn.setObjectName("GhostButton")
+        self.theme_toggle_btn.setIcon(load_icon("settings.svg"))
+        self.theme_toggle_btn.setIconSize(QSize(14, 14))
+        self.theme_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        s_lay.addWidget(self.theme_toggle_btn)
 
         # User summary pill
         user_pill = QFrame()
@@ -441,14 +463,18 @@ class MainWindow(QMainWindow):
         self.pages_stack = QStackedWidget()
         self.store_page = self._build_store_page()
         self.library_page = self._build_library_page()
+        self.wishlist_page = self._build_wishlist_page()
         self.detail_page = self._build_detail_page()
         self.cart_page = self._build_cart_page()
+        self.orders_page = self._build_orders_page()
         self.profile_page = self._build_profile_page()
 
         self.pages_stack.addWidget(self.store_page)
         self.pages_stack.addWidget(self.library_page)
+        self.pages_stack.addWidget(self.wishlist_page)
         self.pages_stack.addWidget(self.detail_page)
         self.pages_stack.addWidget(self.cart_page)
+        self.pages_stack.addWidget(self.orders_page)
         self.pages_stack.addWidget(self.profile_page)
 
         c_lay.addWidget(self.pages_stack)
@@ -503,9 +529,21 @@ class MainWindow(QMainWindow):
         filters.addWidget(self.store_search_input, 1)
 
         self.store_genre_combo = QComboBox()
-        self.store_genre_combo.setMinimumWidth(180)
+        self.store_genre_combo.setMinimumWidth(160)
         self.store_genre_combo.addItem("All Genres", "")
         filters.addWidget(self.store_genre_combo)
+
+        self.store_sort_combo = QComboBox()
+        self.store_sort_combo.setMinimumWidth(155)
+        for label, value in (
+            ("Featured", ""),
+            ("Price: Low to High", "price_asc"),
+            ("Price: High to Low", "price_desc"),
+            ("Name A–Z", "name_asc"),
+            ("Top Rated", "rating_desc"),
+        ):
+            self.store_sort_combo.addItem(label, value)
+        filters.addWidget(self.store_sort_combo)
 
         self.store_exclude_owned_cb = QCheckBox("Hide owned")
         self.store_exclude_owned_cb.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -620,11 +658,123 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.library_scroll, 1)
         return page
 
-    def _build_detail_page(self) -> QWidget:
+    def _build_wishlist_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(28, 24, 28, 24)
-        layout.setSpacing(18)
+        layout.setContentsMargins(28, 24, 28, 20)
+        layout.setSpacing(16)
+
+        header = QHBoxLayout()
+        h_text = QVBoxLayout()
+        h_text.setSpacing(2)
+        title = QLabel("My Wishlist")
+        title.setObjectName("PageTitle")
+        self.wishlist_subtitle_label = QLabel("Save titles to buy later or move straight to cart")
+        self.wishlist_subtitle_label.setObjectName("Subtitle")
+        h_text.addWidget(title)
+        h_text.addWidget(self.wishlist_subtitle_label)
+        header.addLayout(h_text, 1)
+
+        self.wishlist_refresh_btn = QPushButton("Refresh")
+        self.wishlist_refresh_btn.setObjectName("GhostButton")
+        self.wishlist_refresh_btn.setIcon(load_icon("refresh-cw.svg"))
+        self.wishlist_refresh_btn.setIconSize(QSize(14, 14))
+        self.wishlist_refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        header.addWidget(self.wishlist_refresh_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addLayout(header)
+
+        self.wishlist_banner_label = QLabel()
+        self.wishlist_banner_label.setObjectName("BannerInfo")
+        self.wishlist_banner_label.setWordWrap(True)
+        self.wishlist_banner_label.hide()
+        layout.addWidget(self.wishlist_banner_label)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        inner = QWidget()
+        inner.setObjectName("ScrollContent")
+        inner_v = QVBoxLayout(inner)
+        inner_v.setContentsMargins(0, 0, 6, 12)
+        inner_v.setSpacing(12)
+
+        self.wishlist_items_layout = QVBoxLayout()
+        self.wishlist_items_layout.setSpacing(12)
+        inner_v.addLayout(self.wishlist_items_layout)
+
+        self.wishlist_empty_frame, self.wishlist_empty_btn = self._make_empty_state_with_button(
+            "Your wishlist is empty",
+            "Open any unowned game in the store and click Save to Wishlist.",
+            "Browse Store",
+        )
+        self.wishlist_empty_frame.hide()
+        inner_v.addWidget(self.wishlist_empty_frame)
+        inner_v.addStretch(1)
+        scroll.setWidget(inner)
+        layout.addWidget(scroll, 1)
+        return page
+
+    def _build_orders_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(28, 24, 28, 20)
+        layout.setSpacing(16)
+
+        header = QHBoxLayout()
+        h_text = QVBoxLayout()
+        h_text.setSpacing(2)
+        title = QLabel("Order History")
+        title.setObjectName("PageTitle")
+        self.orders_subtitle_label = QLabel("Receipts, payment methods, and applied promo codes")
+        self.orders_subtitle_label.setObjectName("Subtitle")
+        h_text.addWidget(title)
+        h_text.addWidget(self.orders_subtitle_label)
+        header.addLayout(h_text, 1)
+
+        self.orders_refresh_btn = QPushButton("Refresh")
+        self.orders_refresh_btn.setObjectName("GhostButton")
+        self.orders_refresh_btn.setIcon(load_icon("refresh-cw.svg"))
+        self.orders_refresh_btn.setIconSize(QSize(14, 14))
+        self.orders_refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        header.addWidget(self.orders_refresh_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addLayout(header)
+
+        self.orders_banner_label = QLabel()
+        self.orders_banner_label.setObjectName("BannerInfo")
+        self.orders_banner_label.setWordWrap(True)
+        self.orders_banner_label.hide()
+        layout.addWidget(self.orders_banner_label)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        inner = QWidget()
+        inner.setObjectName("ScrollContent")
+        inner_v = QVBoxLayout(inner)
+        inner_v.setContentsMargins(0, 0, 6, 12)
+        inner_v.setSpacing(10)
+
+        self.orders_items_layout = QVBoxLayout()
+        self.orders_items_layout.setSpacing(10)
+        inner_v.addLayout(self.orders_items_layout)
+
+        self.orders_empty_frame, self.orders_empty_btn = self._make_empty_state_with_button(
+            "No orders yet",
+            "Completed purchases will appear here with downloadable Markdown receipts.",
+            "Browse Store",
+        )
+        self.orders_empty_frame.hide()
+        inner_v.addWidget(self.orders_empty_frame)
+        inner_v.addStretch(1)
+        scroll.setWidget(inner)
+        layout.addWidget(scroll, 1)
+        return page
+
+    def _build_detail_page(self) -> QWidget:
+        page = QWidget()
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(28, 20, 28, 16)
+        outer.setSpacing(12)
 
         top_row = QHBoxLayout()
         self.detail_back_btn = QPushButton("Back")
@@ -634,13 +784,22 @@ class MainWindow(QMainWindow):
         self.detail_back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         top_row.addWidget(self.detail_back_btn)
         top_row.addStretch(1)
-        layout.addLayout(top_row)
+        outer.addLayout(top_row)
 
         self.detail_banner_label = QLabel()
         self.detail_banner_label.setObjectName("BannerInfo")
         self.detail_banner_label.setWordWrap(True)
         self.detail_banner_label.hide()
-        layout.addWidget(self.detail_banner_label)
+        outer.addWidget(self.detail_banner_label)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        inner = QWidget()
+        inner.setObjectName("ScrollContent")
+        layout = QVBoxLayout(inner)
+        layout.setContentsMargins(0, 0, 6, 18)
+        layout.setSpacing(16)
 
         panel = QFrame()
         panel.setObjectName("DetailPanel")
@@ -649,11 +808,11 @@ class MainWindow(QMainWindow):
         p_lay.setSpacing(28)
 
         self.detail_cover_label = QLabel()
-        self.detail_cover_label.setFixedSize(448, 252)
+        self.detail_cover_label.setFixedSize(420, 236)
         p_lay.addWidget(self.detail_cover_label, 0, Qt.AlignmentFlag.AlignTop)
 
         info_col = QVBoxLayout()
-        info_col.setSpacing(12)
+        info_col.setSpacing(10)
 
         badge_row = QHBoxLayout()
         badge_row.setSpacing(8)
@@ -661,8 +820,12 @@ class MainWindow(QMainWindow):
         self.detail_genre_label.setObjectName("GenrePill")
         self.detail_status_slot = QHBoxLayout()
         self.detail_status_slot.setContentsMargins(0, 0, 0, 0)
+        self.detail_rating_label = QLabel("No reviews yet")
+        self.detail_rating_label.setObjectName("Caption")
         badge_row.addWidget(self.detail_genre_label)
         badge_row.addLayout(self.detail_status_slot)
+        badge_row.addSpacing(4)
+        badge_row.addWidget(self.detail_rating_label)
         badge_row.addStretch(1)
         info_col.addLayout(badge_row)
 
@@ -682,7 +845,6 @@ class MainWindow(QMainWindow):
         self.detail_desc_label = QLabel()
         self.detail_desc_label.setObjectName("Subtitle")
         self.detail_desc_label.setWordWrap(True)
-        self.detail_desc_label.setStyleSheet("font-size: 14px; color: #D1D5DB;")
         info_col.addWidget(self.detail_desc_label)
 
         self.detail_demo_label = QLabel()
@@ -692,12 +854,17 @@ class MainWindow(QMainWindow):
         info_col.addStretch(1)
 
         btn_row = QHBoxLayout()
-        btn_row.setSpacing(10)
+        btn_row.setSpacing(8)
         self.detail_primary_btn = QPushButton("Add to Cart")
         self.detail_primary_btn.setObjectName("PrimaryButton")
         self.detail_primary_btn.setMinimumHeight(40)
-        self.detail_primary_btn.setMinimumWidth(160)
+        self.detail_primary_btn.setMinimumWidth(150)
         self.detail_primary_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self.detail_wishlist_btn = QPushButton("Save to Wishlist")
+        self.detail_wishlist_btn.setObjectName("GhostButton")
+        self.detail_wishlist_btn.setMinimumHeight(40)
+        self.detail_wishlist_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
         self.detail_secondary_btn = QPushButton("Remove from Cart")
         self.detail_secondary_btn.setObjectName("DangerGhostButton")
@@ -713,6 +880,7 @@ class MainWindow(QMainWindow):
         self.detail_trailer_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
         btn_row.addWidget(self.detail_primary_btn)
+        btn_row.addWidget(self.detail_wishlist_btn)
         btn_row.addWidget(self.detail_secondary_btn)
         btn_row.addWidget(self.detail_trailer_btn)
         btn_row.addStretch(1)
@@ -720,7 +888,52 @@ class MainWindow(QMainWindow):
 
         p_lay.addLayout(info_col, 1)
         layout.addWidget(panel)
+
+        # Community Reviews panel
+        rev_panel = QFrame()
+        rev_panel.setObjectName("Card")
+        rev_lay = QVBoxLayout(rev_panel)
+        rev_lay.setContentsMargins(20, 18, 20, 18)
+        rev_lay.setSpacing(12)
+
+        rev_title = QLabel("Community Reviews")
+        rev_title.setObjectName("SectionTitle")
+        rev_lay.addWidget(rev_title)
+
+        self.review_form_widget = QWidget()
+        form_row = QHBoxLayout(self.review_form_widget)
+        form_row.setContentsMargins(0, 0, 0, 0)
+        form_row.setSpacing(8)
+        self.review_rating_combo = QComboBox()
+        for stars in (5, 4, 3, 2, 1):
+            self.review_rating_combo.addItem(f"{'★' * stars} ({stars})", stars)
+        self.review_rating_combo.setMinimumWidth(115)
+        self.review_comment_input = QLineEdit()
+        self.review_comment_input.setPlaceholderText("Write a short review of this game...")
+        self.review_submit_btn = QPushButton("Submit Review")
+        self.review_submit_btn.setObjectName("PrimaryButton")
+        self.review_submit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.review_delete_btn = QPushButton("Delete Mine")
+        self.review_delete_btn.setObjectName("DangerGhostButton")
+        self.review_delete_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        form_row.addWidget(self.review_rating_combo)
+        form_row.addWidget(self.review_comment_input, 1)
+        form_row.addWidget(self.review_submit_btn)
+        form_row.addWidget(self.review_delete_btn)
+        rev_lay.addWidget(self.review_form_widget)
+
+        self.detail_reviews_hint = QLabel("Own this game to post a verified rating and review.")
+        self.detail_reviews_hint.setObjectName("Caption")
+        rev_lay.addWidget(self.detail_reviews_hint)
+
+        self.detail_reviews_layout = QVBoxLayout()
+        self.detail_reviews_layout.setSpacing(8)
+        rev_lay.addLayout(self.detail_reviews_layout)
+
+        layout.addWidget(rev_panel)
         layout.addStretch(1)
+        scroll.setWidget(inner)
+        outer.addWidget(scroll, 1)
         return page
 
     def _build_cart_page(self) -> QWidget:
@@ -739,6 +952,13 @@ class MainWindow(QMainWindow):
         h_text.addWidget(title)
         h_text.addWidget(self.cart_subtitle_label)
         header.addLayout(h_text, 1)
+
+        self.clear_cart_btn = QPushButton("Clear Cart")
+        self.clear_cart_btn.setObjectName("DangerGhostButton")
+        self.clear_cart_btn.setIcon(load_icon("trash-2.svg"))
+        self.clear_cart_btn.setIconSize(QSize(14, 14))
+        self.clear_cart_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        header.addWidget(self.clear_cart_btn, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.cart_refresh_btn = QPushButton("Refresh")
         self.cart_refresh_btn.setObjectName("GhostButton")
@@ -827,6 +1047,36 @@ class MainWindow(QMainWindow):
         fee_row.addWidget(fee_val)
         sum_lay.addLayout(fee_row)
 
+        discount_row = QHBoxLayout()
+        discount_lbl = QLabel("Discount")
+        discount_lbl.setObjectName("Subtitle")
+        self.cart_discount_label = QLabel(format_vnd(0))
+        self.cart_discount_label.setStyleSheet("color: #34D399; font-weight: 600;")
+        discount_row.addWidget(discount_lbl)
+        discount_row.addStretch(1)
+        discount_row.addWidget(self.cart_discount_label)
+        sum_lay.addLayout(discount_row)
+
+        coupon_lbl = QLabel("Promo Code")
+        coupon_lbl.setObjectName("FieldLabel")
+        sum_lay.addWidget(coupon_lbl)
+        coupon_row = QHBoxLayout()
+        coupon_row.setSpacing(6)
+        self.coupon_input = QLineEdit()
+        self.coupon_input.setPlaceholderText("e.g. WELCOME10")
+        self.apply_coupon_btn = QPushButton("Apply")
+        self.apply_coupon_btn.setObjectName("GhostButton")
+        self.apply_coupon_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        coupon_row.addWidget(self.coupon_input, 1)
+        coupon_row.addWidget(self.apply_coupon_btn)
+        sum_lay.addLayout(coupon_row)
+
+        self.coupon_status_label = QLabel("")
+        self.coupon_status_label.setObjectName("Caption")
+        self.coupon_status_label.setWordWrap(True)
+        self.coupon_status_label.hide()
+        sum_lay.addWidget(self.coupon_status_label)
+
         div = QFrame()
         div.setObjectName("Divider")
         sum_lay.addWidget(div)
@@ -914,10 +1164,20 @@ class MainWindow(QMainWindow):
         owned_box, self.stat_owned_value = self._make_stat_box("Owned Games")
         cart_box, self.stat_cart_value = self._make_stat_box("In Cart")
         tx_box, self.stat_orders_value = self._make_stat_box("Orders")
-        stats_row.addWidget(owned_box)
-        stats_row.addWidget(cart_box)
-        stats_row.addWidget(tx_box)
+        stats_row.addWidget(owned_box, 1)
+        stats_row.addWidget(cart_box, 1)
+        stats_row.addWidget(tx_box, 1)
         c_lay.addLayout(stats_row)
+
+        analytics_row = QHBoxLayout()
+        analytics_row.setSpacing(12)
+        spend_box, self.stat_spent_value = self._make_stat_box("Total Spent")
+        wish_box, self.stat_wishlist_value = self._make_stat_box("Wishlist")
+        genre_box, self.stat_fav_genre_value = self._make_stat_box("Top Genre")
+        analytics_row.addWidget(spend_box, 1)
+        analytics_row.addWidget(wish_box, 1)
+        analytics_row.addWidget(genre_box, 1)
+        c_lay.addLayout(analytics_row)
 
         div = QFrame()
         div.setObjectName("Divider")
@@ -1028,14 +1288,18 @@ class MainWindow(QMainWindow):
         # Sidebar navigation
         self.nav_store_btn.clicked.connect(lambda: self.show_section("store"))
         self.nav_library_btn.clicked.connect(lambda: self.show_section("library"))
+        self.nav_wishlist_btn.clicked.connect(lambda: self.show_section("wishlist"))
         self.nav_cart_btn.clicked.connect(lambda: self.show_section("cart"))
+        self.nav_orders_btn.clicked.connect(lambda: self.show_section("orders"))
         self.nav_profile_btn.clicked.connect(lambda: self.show_section("profile"))
+        self.theme_toggle_btn.clicked.connect(self.toggle_theme)
         self.logout_btn.clicked.connect(self.handle_logout)
 
         # Store
         self.store_refresh_btn.clicked.connect(self.refresh_store)
         self.store_search_input.textChanged.connect(self.refresh_store)
         self.store_genre_combo.currentIndexChanged.connect(self.refresh_store)
+        self.store_sort_combo.currentIndexChanged.connect(self.refresh_store)
         self.store_exclude_owned_cb.toggled.connect(self.refresh_store)
 
         # Library
@@ -1043,15 +1307,28 @@ class MainWindow(QMainWindow):
         self.library_search_input.textChanged.connect(self.refresh_library)
         self.library_empty_btn.clicked.connect(lambda: self.show_section("store"))
 
-        # Game Detail
+        # Wishlist
+        self.wishlist_refresh_btn.clicked.connect(self.refresh_wishlist)
+        self.wishlist_empty_btn.clicked.connect(lambda: self.show_section("store"))
+
+        # Orders
+        self.orders_refresh_btn.clicked.connect(self.refresh_orders)
+        self.orders_empty_btn.clicked.connect(lambda: self.show_section("store"))
+
+        # Game Detail & Reviews
         self.detail_back_btn.clicked.connect(self._handle_detail_back)
         self.detail_primary_btn.clicked.connect(self._handle_detail_primary_action)
+        self.detail_wishlist_btn.clicked.connect(self._handle_detail_wishlist_toggle)
         self.detail_secondary_btn.clicked.connect(self._handle_detail_secondary_action)
         self.detail_trailer_btn.clicked.connect(self._handle_watch_trailer)
+        self.review_submit_btn.clicked.connect(self._handle_submit_review)
+        self.review_delete_btn.clicked.connect(self._handle_delete_review)
 
-        # Cart
+        # Cart & Coupons
+        self.clear_cart_btn.clicked.connect(self.handle_clear_cart)
         self.cart_refresh_btn.clicked.connect(self.refresh_cart)
         self.cart_empty_btn.clicked.connect(lambda: self.show_section("store"))
+        self.apply_coupon_btn.clicked.connect(self.handle_apply_coupon)
         self.checkout_btn.clicked.connect(self.handle_checkout)
 
         # Profile
@@ -1174,22 +1451,32 @@ class MainWindow(QMainWindow):
         # Reset filter widgets silently so no redundant API calls fire
         self.store_search_input.blockSignals(True)
         self.store_genre_combo.blockSignals(True)
+        self.store_sort_combo.blockSignals(True)
         self.store_exclude_owned_cb.blockSignals(True)
         self.library_search_input.blockSignals(True)
         self.store_search_input.clear()
         self.store_genre_combo.clear()
         self.store_genre_combo.addItem("All Genres", "")
+        self.store_sort_combo.setCurrentIndex(0)
         self.store_exclude_owned_cb.setChecked(False)
         self.library_search_input.clear()
         self.store_search_input.blockSignals(False)
         self.store_genre_combo.blockSignals(False)
+        self.store_sort_combo.blockSignals(False)
         self.store_exclude_owned_cb.blockSignals(False)
         self.library_search_input.blockSignals(False)
+
+        self._applied_coupon_code = ""
+        self._applied_discount = 0
+        self.coupon_input.clear()
+        self.coupon_status_label.hide()
 
         self._update_user_chrome(user)
         self.reset_profile_form()
         self._set_banner(self.store_banner_label, "")
         self._set_banner(self.library_banner_label, "")
+        self._set_banner(self.wishlist_banner_label, "")
+        self._set_banner(self.orders_banner_label, "")
         self._set_banner(self.cart_banner_label, "")
         self._set_banner(self.profile_banner_label, "")
 
@@ -1204,15 +1491,22 @@ class MainWindow(QMainWindow):
         self._current_user = None
         self._store_games = []
         self._library_games = []
+        self._wishlist_items = []
+        self._orders = []
         self._cart_items = []
         self._cart_total = 0
+        self._applied_coupon_code = ""
+        self._applied_discount = 0
         self._completed_orders_count = 0
         self._selected_game = None
         self._known_genres.clear()
 
         _clear_layout(self.store_grid_layout)
         _clear_layout(self.library_grid_layout)
+        _clear_layout(self.wishlist_items_layout)
+        _clear_layout(self.orders_items_layout)
         _clear_layout(self.cart_items_layout)
+        _clear_layout(self.detail_reviews_layout)
         self._update_cart_badge(0)
 
         self.login_password_input.clear()
@@ -1220,9 +1514,13 @@ class MainWindow(QMainWindow):
         self.register_email_input.clear()
         self.register_password_input.clear()
         self.profile_password_input.clear()
+        self.coupon_input.clear()
+        self.coupon_status_label.hide()
         self._set_banner(self.auth_error_label, "")
         self._set_banner(self.store_banner_label, "")
         self._set_banner(self.library_banner_label, "")
+        self._set_banner(self.wishlist_banner_label, "")
+        self._set_banner(self.orders_banner_label, "")
         self._set_banner(self.cart_banner_label, "")
         self._set_banner(self.profile_banner_label, "")
         self._switch_auth_tab("login")
@@ -1247,11 +1545,24 @@ class MainWindow(QMainWindow):
     # Navigation
     # ------------------------------------------------------------------
 
+    def toggle_theme(self) -> None:
+        """Toggle between the default dark palette and the high-contrast light palette."""
+        if self._theme_mode == "dark":
+            self._theme_mode = "light"
+            self.setStyleSheet(LIGHT_THEME_QSS)
+            self.theme_toggle_btn.setText("  Dark Theme")
+        else:
+            self._theme_mode = "dark"
+            self.setStyleSheet(DARK_THEME_QSS)
+            self.theme_toggle_btn.setText("  Light Theme")
+
     def _set_active_nav(self, section: str) -> None:
         mapping = {
             "store": self.nav_store_btn,
             "library": self.nav_library_btn,
+            "wishlist": self.nav_wishlist_btn,
             "cart": self.nav_cart_btn,
+            "orders": self.nav_orders_btn,
             "profile": self.nav_profile_btn,
         }
         for key, btn in mapping.items():
@@ -1262,7 +1573,7 @@ class MainWindow(QMainWindow):
     def show_section(self, section: str, *, refresh: bool = True) -> None:
         """Switch the main content stack to the requested section."""
         self._active_section = section
-        if section in ("store", "library", "cart"):
+        if section in ("store", "library", "wishlist", "cart"):
             self._last_list_section = section
         self._set_active_nav(section)
 
@@ -1274,10 +1585,18 @@ class MainWindow(QMainWindow):
             self.pages_stack.setCurrentWidget(self.library_page)
             if refresh:
                 self.refresh_library()
+        elif section == "wishlist":
+            self.pages_stack.setCurrentWidget(self.wishlist_page)
+            if refresh:
+                self.refresh_wishlist()
         elif section == "cart":
             self.pages_stack.setCurrentWidget(self.cart_page)
             if refresh:
                 self.refresh_cart()
+        elif section == "orders":
+            self.pages_stack.setCurrentWidget(self.orders_page)
+            if refresh:
+                self.refresh_orders()
         elif section == "profile":
             self.pages_stack.setCurrentWidget(self.profile_page)
             self._update_profile_stats()
@@ -1285,19 +1604,22 @@ class MainWindow(QMainWindow):
                 self.reset_profile_form()
 
     def refresh_all_data(self) -> None:
-        """Load store catalog, library, cart, and order count for the active session."""
+        """Load store catalog, library, wishlist, cart, and order history for the session."""
         self.refresh_store()
         self.refresh_library()
+        self.refresh_wishlist()
         self.refresh_cart()
         self._refresh_transaction_count()
 
     def _refresh_transaction_count(self) -> None:
         if not self.api.token:
             self._completed_orders_count = 0
+            self._orders = []
             self._update_profile_stats()
             return
         try:
             txs = self.api.get_transactions()
+            self._orders = txs
             self._completed_orders_count = sum(1 for t in txs if t.status == "completed")
         except ApiError:
             self._completed_orders_count = len(self._library_games)
@@ -1307,6 +1629,22 @@ class MainWindow(QMainWindow):
         self.stat_owned_value.setText(str(len(self._library_games)))
         self.stat_cart_value.setText(str(len(self._cart_items)))
         self.stat_orders_value.setText(str(self._completed_orders_count))
+        self.stat_wishlist_value.setText(str(len(self._wishlist_items)))
+
+        get_stats = getattr(self.api, "get_user_stats", None)
+        if callable(get_stats) and self.api.token:
+            try:
+                stats = get_stats()
+                self.stat_spent_value.setText(format_vnd(stats.total_spent))
+                self.stat_wishlist_value.setText(str(stats.wishlist_count))
+                self.stat_fav_genre_value.setText(stats.favorite_genre or "—")
+                return
+            except ApiError:
+                pass
+        total = sum(g.price for g in self._library_games)
+        self.stat_spent_value.setText(format_vnd(total))
+        fav = self._library_games[0].genre if self._library_games else "—"
+        self.stat_fav_genre_value.setText(fav)
 
     # ------------------------------------------------------------------
     # Store & Library
@@ -1316,8 +1654,16 @@ class MainWindow(QMainWindow):
         """Fetch and render the store catalog using current filters."""
         q = self.store_search_input.text().strip()
         genre = str(self.store_genre_combo.currentData() or "")
+        sort = str(self.store_sort_combo.currentData() or "")
         exclude_owned = self.store_exclude_owned_cb.isChecked()
         try:
+            if sort:
+                games = self.api.list_games(
+                    q=q, genre=genre, exclude_owned=exclude_owned, sort=sort
+                )
+            else:
+                games = self.api.list_games(q=q, genre=genre, exclude_owned=exclude_owned)
+        except TypeError:
             games = self.api.list_games(q=q, genre=genre, exclude_owned=exclude_owned)
         except ApiError as exc:
             self._set_banner(self.store_banner_label, exc.message, kind="error")
@@ -1377,6 +1723,114 @@ class MainWindow(QMainWindow):
         self.library_empty_frame.setVisible(not games)
         self._update_profile_stats()
 
+    def refresh_wishlist(self) -> None:
+        """Fetch and render saved wishlist items."""
+        get_wishlist = getattr(self.api, "get_wishlist", None)
+        if not callable(get_wishlist) or not self.api.token:
+            return
+        try:
+            items = get_wishlist()
+        except ApiError as exc:
+            self._set_banner(self.wishlist_banner_label, exc.message, kind="error")
+            return
+
+        self._set_banner(self.wishlist_banner_label, "")
+        self._wishlist_items = items
+        count = len(items)
+        noun = "game" if count == 1 else "games"
+        self.wishlist_subtitle_label.setText(f"{count} saved {noun} in your wishlist")
+        _clear_layout(self.wishlist_items_layout)
+        for item in items:
+            row = WishlistItemRow(item)
+            row.move_to_cart_clicked.connect(self.handle_move_wishlist_to_cart)
+            row.remove_clicked.connect(self.handle_remove_from_wishlist)
+            row.open_clicked.connect(self.open_game_detail)
+            self.wishlist_items_layout.addWidget(row)
+        self.wishlist_empty_frame.setVisible(count == 0)
+        self._update_profile_stats()
+
+    def handle_move_wishlist_to_cart(self, game_id: int) -> None:
+        mover = getattr(self.api, "move_wishlist_to_cart", None)
+        if not callable(mover):
+            return
+        try:
+            mover(game_id)
+        except ApiError as exc:
+            self._set_banner(self.wishlist_banner_label, exc.message, kind="error")
+            return
+        self._set_banner(self.wishlist_banner_label, "Moved game to your cart.", kind="success")
+        self.refresh_wishlist()
+        self.refresh_cart()
+        self.refresh_store()
+
+    def handle_remove_from_wishlist(self, game_id: int) -> None:
+        remover = getattr(self.api, "remove_from_wishlist", None)
+        if not callable(remover):
+            return
+        try:
+            remover(game_id)
+        except ApiError as exc:
+            self._set_banner(self.wishlist_banner_label, exc.message, kind="error")
+            return
+        self._set_banner(self.wishlist_banner_label, "Removed game from wishlist.", kind="info")
+        self.refresh_wishlist()
+        self.refresh_store()
+
+    def refresh_orders(self) -> None:
+        """Fetch and render the user's transaction history."""
+        if not self.api.token:
+            return
+        try:
+            txs = self.api.get_transactions()
+        except ApiError as exc:
+            self._set_banner(self.orders_banner_label, exc.message, kind="error")
+            return
+
+        self._set_banner(self.orders_banner_label, "")
+        self._orders = txs
+        self._completed_orders_count = sum(1 for t in txs if t.status == "completed")
+        noun = "order" if len(txs) == 1 else "orders"
+        self.orders_subtitle_label.setText(f"{len(txs)} {noun} recorded on your account")
+        _clear_layout(self.orders_items_layout)
+        for tx in txs:
+            row = OrderHistoryRow(tx)
+            row.receipt_clicked.connect(self.open_receipt_dialog)
+            self.orders_items_layout.addWidget(row)
+        self.orders_empty_frame.setVisible(len(txs) == 0)
+        self._update_profile_stats()
+
+    def open_receipt_dialog(self, tx_id: int) -> None:
+        """Display the Markdown receipt in a dialog with one-click clipboard copy."""
+        getter = getattr(self.api, "get_receipt_markdown", None)
+        if not callable(getter):
+            return
+        try:
+            md_text = getter(tx_id)
+        except ApiError as exc:
+            self._set_banner(self.orders_banner_label, exc.message, kind="error")
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"Receipt #{tx_id}")
+        dialog.resize(520, 380)
+        lay = QVBoxLayout(dialog)
+        editor = QPlainTextEdit()
+        editor.setReadOnly(True)
+        editor.setPlainText(md_text)
+        lay.addWidget(editor, 1)
+        btns = QHBoxLayout()
+        copy_btn = QPushButton("Copy Markdown")
+        copy_btn.setObjectName("PrimaryButton")
+        copy_btn.clicked.connect(lambda: QApplication.clipboard().setText(md_text))
+        close_btn = QPushButton("Close")
+        close_btn.setObjectName("GhostButton")
+        close_btn.clicked.connect(dialog.accept)
+        btns.addStretch(1)
+        btns.addWidget(copy_btn)
+        btns.addWidget(close_btn)
+        lay.addLayout(btns)
+        dialog.exec()
+
     def _rebuild_game_grid(self, grid: QGridLayout, games: list[Game], columns: int) -> None:
         _clear_layout(grid)
         for index, game in enumerate(games):
@@ -1409,10 +1863,16 @@ class MainWindow(QMainWindow):
         self.pages_stack.setCurrentWidget(self.detail_page)
 
     def _render_detail(self, game: Game) -> None:
-        self.detail_cover_label.setPixmap(load_game_pixmap(game, 448, 252, radius=12))
+        self.detail_cover_label.setPixmap(load_game_pixmap(game, 420, 236, radius=12))
         self.detail_title_label.setText(game.name)
         self.detail_genre_label.setText(game.genre)
         self.detail_desc_label.setText(game.description)
+        if game.review_count > 0 and game.average_rating is not None:
+            self.detail_rating_label.setText(
+                f"★ {game.average_rating:.1f} / 5 ({game.review_count} reviews)"
+            )
+        else:
+            self.detail_rating_label.setText("No reviews yet")
 
         _clear_layout(self.detail_status_slot)
         badge = build_status_badge(game, show_available=True)
@@ -1425,24 +1885,122 @@ class MainWindow(QMainWindow):
             self.detail_primary_btn.setText("Play Game")
             self.detail_primary_btn.setIcon(load_icon("play.svg"))
             self.detail_secondary_btn.hide()
+            self.detail_wishlist_btn.hide()
         elif game.in_cart:
             self.detail_price_label.setText(format_vnd(game.price))
             self.detail_price_label.setStyleSheet("")
             self.detail_primary_btn.setText("In Cart — View Cart")
             self.detail_primary_btn.setIcon(load_icon("shopping-cart.svg"))
             self.detail_secondary_btn.show()
+            self.detail_wishlist_btn.hide()
         else:
             self.detail_price_label.setText(format_vnd(game.price))
             self.detail_price_label.setStyleSheet("")
             self.detail_primary_btn.setText("Add to Cart")
             self.detail_primary_btn.setIcon(load_icon("shopping-cart.svg"))
             self.detail_secondary_btn.hide()
+            self.detail_wishlist_btn.show()
+            self.detail_wishlist_btn.setText(
+                "♥ Remove Wishlist" if game.wishlisted else "♡ Save to Wishlist"
+            )
 
         self.detail_primary_btn.setIconSize(QSize(16, 16))
         self.detail_demo_label.setText(
             f"Demo package: {game.demo_file}" if game.demo_file else "No demo archive listed"
         )
         self.detail_trailer_btn.setVisible(_is_safe_http_url(game.videos))
+        self.review_form_widget.setVisible(game.owned and bool(self.api.token))
+        self.detail_reviews_hint.setVisible(not game.owned)
+        self._load_detail_reviews(game.id)
+
+    def _load_detail_reviews(self, game_id: int) -> None:
+        _clear_layout(self.detail_reviews_layout)
+        getter = getattr(self.api, "get_reviews", None)
+        if not callable(getter):
+            return
+        try:
+            reviews, avg, count = getter(game_id)
+        except ApiError:
+            return
+        if count > 0 and avg is not None:
+            self.detail_rating_label.setText(f"★ {avg:.1f} / 5 ({count} reviews)")
+        else:
+            self.detail_rating_label.setText("No reviews yet")
+
+        has_own = False
+        uid = self._current_user.id if self._current_user else None
+        for rev in reviews:
+            if uid is not None and rev.user_id == uid:
+                has_own = True
+            self.detail_reviews_layout.addWidget(ReviewRow(rev))
+        self.review_delete_btn.setVisible(has_own)
+        if not reviews:
+            empty = QLabel("Be the first owner to review this title.")
+            empty.setObjectName("Caption")
+            self.detail_reviews_layout.addWidget(empty)
+
+    def _handle_detail_wishlist_toggle(self) -> None:
+        game = self._selected_game
+        if game is None or game.owned:
+            return
+        try:
+            if game.wishlisted:
+                remover = getattr(self.api, "remove_from_wishlist", None)
+                if callable(remover):
+                    remover(game.id)
+                game.wishlisted = False
+                self._set_banner(
+                    self.detail_banner_label,
+                    f"Removed '{game.name}' from wishlist.",
+                    kind="info",
+                )
+            else:
+                adder = getattr(self.api, "add_to_wishlist", None)
+                if callable(adder):
+                    adder(game.id)
+                game.wishlisted = True
+                self._set_banner(
+                    self.detail_banner_label,
+                    f"Saved '{game.name}' to your wishlist.",
+                    kind="success",
+                )
+        except ApiError as exc:
+            self._set_banner(self.detail_banner_label, exc.message, kind="error")
+            return
+        self._render_detail(game)
+        self.refresh_wishlist()
+        self.refresh_store()
+
+    def _handle_submit_review(self) -> None:
+        game = self._selected_game
+        submitter = getattr(self.api, "submit_review", None)
+        if game is None or not game.owned or not callable(submitter):
+            return
+        rating = int(self.review_rating_combo.currentData() or 5)
+        comment = self.review_comment_input.text().strip()
+        try:
+            submitter(game.id, rating, comment)
+        except ApiError as exc:
+            self._set_banner(self.detail_banner_label, exc.message, kind="error")
+            return
+        self.review_comment_input.clear()
+        self._set_banner(self.detail_banner_label, "Review saved!", kind="success")
+        self._load_detail_reviews(game.id)
+        self.refresh_store()
+
+    def _handle_delete_review(self) -> None:
+        game = self._selected_game
+        deleter = getattr(self.api, "delete_review", None)
+        if game is None or not callable(deleter):
+            return
+        try:
+            deleter(game.id)
+        except ApiError as exc:
+            self._set_banner(self.detail_banner_label, exc.message, kind="error")
+            return
+        self._set_banner(self.detail_banner_label, "Your review was deleted.", kind="info")
+        self._load_detail_reviews(game.id)
+        self.refresh_store()
 
     def _handle_detail_back(self) -> None:
         self.show_section(self._last_list_section, refresh=True)
@@ -1533,11 +2091,22 @@ class MainWindow(QMainWindow):
         self._cart_total = total
         count = len(items)
         noun = "game" if count == 1 else "games"
+        if count == 0:
+            self._applied_coupon_code = ""
+            self._applied_discount = 0
+            self.coupon_status_label.hide()
 
+        net_total = max(0, total - self._applied_discount)
         self.cart_subtitle_label.setText(f"{count} pending {noun} ready for checkout")
         self.cart_count_value.setText(f"{count} {noun}")
         self.cart_subtotal_value.setText(format_vnd(total))
-        self.cart_total_label.setText(format_vnd(total))
+        self.cart_discount_label.setText(
+            f"-{format_vnd(self._applied_discount)}"
+            if self._applied_discount > 0
+            else format_vnd(0)
+        )
+        self.cart_total_label.setText(format_vnd(net_total))
+        self.clear_cart_btn.setEnabled(count > 0)
         self.checkout_btn.setEnabled(count > 0)
         self._update_cart_badge(count)
 
@@ -1550,6 +2119,60 @@ class MainWindow(QMainWindow):
 
         self.cart_empty_frame.setVisible(count == 0)
 
+    def handle_clear_cart(self) -> None:
+        """Remove all pending items from the user's cart."""
+        clearer = getattr(self.api, "clear_cart", None)
+        if not callable(clearer) or not self._cart_items:
+            return
+        try:
+            cleared = clearer()
+        except ApiError as exc:
+            self._set_banner(self.cart_banner_label, exc.message, kind="error")
+            return
+        self._applied_coupon_code = ""
+        self._applied_discount = 0
+        self.coupon_input.clear()
+        self.coupon_status_label.hide()
+        self._set_banner(
+            self.cart_banner_label,
+            f"Cleared {cleared} item(s) from your cart.",
+            kind="info",
+        )
+        self.refresh_cart()
+        self.refresh_store()
+
+    def handle_apply_coupon(self) -> None:
+        """Validate a promo code against the current cart and preview the discount."""
+        validator = getattr(self.api, "validate_coupon", None)
+        code = self.coupon_input.text().strip()
+        if not code:
+            self._applied_coupon_code = ""
+            self._applied_discount = 0
+            self.coupon_status_label.hide()
+            self.refresh_cart()
+            return
+        if not callable(validator):
+            return
+        try:
+            quote = validator(code)
+        except ApiError as exc:
+            self._applied_coupon_code = ""
+            self._applied_discount = 0
+            self.coupon_status_label.setText(exc.message)
+            self.coupon_status_label.setStyleSheet("color: #F87171;")
+            self.coupon_status_label.show()
+            self.refresh_cart()
+            return
+        self._applied_coupon_code = quote.code
+        self._applied_discount = quote.discount_amount
+        self.coupon_status_label.setText(
+            f"Applied {quote.code}: -{format_vnd(quote.discount_amount)}"
+        )
+        self.coupon_status_label.setStyleSheet("color: #34D399;")
+        self.coupon_status_label.show()
+        self.cart_discount_label.setText(f"-{format_vnd(quote.discount_amount)}")
+        self.cart_total_label.setText(format_vnd(quote.final_total))
+
     def handle_remove_from_cart(self, game_id: int) -> None:
         """Remove a pending game from the cart and refresh dependent views."""
         try:
@@ -1558,6 +2181,9 @@ class MainWindow(QMainWindow):
             self._set_banner(self.cart_banner_label, exc.message, kind="error")
             return
 
+        self._applied_coupon_code = ""
+        self._applied_discount = 0
+        self.coupon_status_label.hide()
         self._set_banner(self.cart_banner_label, "Removed item from your cart.", kind="info")
         self.refresh_cart()
         self.refresh_store()
@@ -1572,6 +2198,11 @@ class MainWindow(QMainWindow):
             or self.payment_method_combo.currentText()
         )
         try:
+            if self._applied_coupon_code:
+                result = self.api.checkout(method, coupon_code=self._applied_coupon_code)
+            else:
+                result = self.api.checkout(method)
+        except TypeError:
             result = self.api.checkout(method)
         except ApiError as exc:
             self._set_banner(self.cart_banner_label, exc.message, kind="error")
@@ -1579,14 +2210,24 @@ class MainWindow(QMainWindow):
 
         count = len(result.completed_game_ids)
         noun = "game" if count == 1 else "games"
+        coupon_note = (
+            f" (coupon {result.coupon_code}: -{format_vnd(result.discount_amount)})"
+            if getattr(result, "coupon_code", "")
+            else ""
+        )
+        self._applied_coupon_code = ""
+        self._applied_discount = 0
+        self.coupon_input.clear()
+        self.coupon_status_label.hide()
         self._set_banner(
             self.cart_banner_label,
             f"Checkout complete! Purchased {count} {noun} for {format_vnd(result.total_paid)} "
-            f"via {method}. Your games are now in your Library.",
+            f"via {method}{coupon_note}. Your games are now in your Library.",
             kind="success",
         )
         self.refresh_cart()
         self.refresh_library()
+        self.refresh_wishlist()
         self.refresh_store()
         self._refresh_transaction_count()
 

@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from client.models import CartItem, Game, format_vnd
+from client.models import CartItem, Game, Review, Transaction, WishlistItem, format_vnd
 from client.ui.theme import ACCENT, ASSETS_DIR, BG_CARD, BG_SIDEBAR, TEXT_PRIMARY, TEXT_SECONDARY
 
 
@@ -276,12 +276,21 @@ class GameCard(QFrame):
         )
 
         badge = build_status_badge(game)
-        if badge is not None:
+        if badge is not None or game.wishlisted:
             overlay = QVBoxLayout(cover_container)
             overlay.setContentsMargins(10, 10, 10, 10)
             overlay.setSpacing(0)
-            badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-            overlay.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+            top_row = QHBoxLayout()
+            top_row.setContentsMargins(0, 0, 0, 0)
+            if game.wishlisted:
+                heart = QLabel("♥ SAVED")
+                heart.setObjectName("StatusInCart")
+                top_row.addWidget(heart, 0, Qt.AlignmentFlag.AlignLeft)
+            top_row.addStretch(1)
+            if badge is not None:
+                badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+                top_row.addWidget(badge, 0, Qt.AlignmentFlag.AlignRight)
+            overlay.addLayout(top_row)
             overlay.addStretch(1)
 
         root.addWidget(cover_container)
@@ -305,6 +314,13 @@ class GameCard(QFrame):
         self.genre_label.setObjectName("GenrePill")
         self.genre_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         meta_row.addWidget(self.genre_label, 0, Qt.AlignmentFlag.AlignLeft)
+
+        if game.review_count > 0 and game.average_rating is not None:
+            rating_lbl = QLabel(f"★ {game.average_rating:.1f} ({game.review_count})")
+            rating_lbl.setObjectName("Caption")
+            rating_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            meta_row.addWidget(rating_lbl, 0, Qt.AlignmentFlag.AlignLeft)
+
         meta_row.addStretch(1)
 
         self.price_label = QLabel("Owned" if game.owned else format_vnd(game.price))
@@ -417,3 +433,155 @@ class CartItemRow(QFrame):
         ):
             self.open_clicked.emit(self.item.game_id)
         super().mouseReleaseEvent(event)
+
+
+class WishlistItemRow(QFrame):
+    """Saved wishlist row with Move to Cart and Remove actions."""
+
+    move_to_cart_clicked = Signal(int)
+    remove_clicked = Signal(int)
+    open_clicked = Signal(int)
+
+    def __init__(self, item: WishlistItem, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.item = item
+        self.setObjectName("CartItemRow")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 12, 16, 12)
+        layout.setSpacing(14)
+
+        self.thumb_label = QLabel()
+        self.thumb_label.setFixedSize(160, 90)
+        self.thumb_label.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.thumb_label.setPixmap(load_game_pixmap(item.game, 160, 90, radius=8))
+        layout.addWidget(self.thumb_label)
+
+        info_col = QVBoxLayout()
+        info_col.setSpacing(6)
+        title = QLabel(item.game.name)
+        title.setObjectName("CardTitle")
+        title.setStyleSheet("font-size: 16px;")
+        info_col.addWidget(title)
+
+        genre = QLabel(item.game.genre)
+        genre.setObjectName("GenrePill")
+        genre.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        info_col.addWidget(genre)
+        info_col.addStretch(1)
+        layout.addLayout(info_col, 1)
+
+        right_col = QVBoxLayout()
+        right_col.setSpacing(8)
+        right_col.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        price = QLabel(format_vnd(item.game.price))
+        price.setObjectName("CardPrice")
+        price.setAlignment(Qt.AlignmentFlag.AlignRight)
+        right_col.addWidget(price)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        self.move_btn = QPushButton("Move to Cart")
+        self.move_btn.setObjectName("PrimaryButton")
+        self.move_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.move_btn.clicked.connect(lambda: self.move_to_cart_clicked.emit(self.item.game_id))
+
+        self.remove_btn = QPushButton("Remove")
+        self.remove_btn.setObjectName("DangerGhostButton")
+        self.remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.remove_btn.clicked.connect(lambda: self.remove_clicked.emit(self.item.game_id))
+        btn_row.addWidget(self.move_btn)
+        btn_row.addWidget(self.remove_btn)
+        right_col.addLayout(btn_row)
+        layout.addLayout(right_col)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and self.thumb_label.geometry().contains(event.position().toPoint())
+        ):
+            self.open_clicked.emit(self.item.game_id)
+        super().mouseReleaseEvent(event)
+
+
+class OrderHistoryRow(QFrame):
+    """Order history row displaying payment method, discount, UUID receipt, and view action."""
+
+    receipt_clicked = Signal(int)
+
+    def __init__(self, tx: Transaction, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.tx = tx
+        self.setObjectName("CartItemRow")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(14)
+
+        left = QVBoxLayout()
+        left.setSpacing(4)
+        title = QLabel(tx.game_name or f"Game #{tx.game_id}")
+        title.setObjectName("CardTitle")
+        left.addWidget(title)
+
+        meta_parts = [tx.created_at or "", tx.payment_method or "Pending"]
+        if tx.coupon_code:
+            meta_parts.append(f"Coupon: {tx.coupon_code} (-{format_vnd(tx.discount_amount)})")
+        if tx.transaction_id_number:
+            meta_parts.append(f"Receipt: {tx.transaction_id_number[:12]}...")
+        meta = QLabel(" · ".join(part for part in meta_parts if part))
+        meta.setObjectName("Caption")
+        left.addWidget(meta)
+        layout.addLayout(left, 1)
+
+        status_lbl = QLabel(tx.status.upper())
+        status_lbl.setObjectName("StatusOwned" if tx.status == "completed" else "StatusInCart")
+        layout.addWidget(status_lbl)
+
+        net_amount = max(0, tx.price - tx.discount_amount)
+        amount_lbl = QLabel(format_vnd(net_amount))
+        amount_lbl.setObjectName("CardPrice")
+        amount_lbl.setMinimumWidth(115)
+        amount_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(amount_lbl)
+
+        self.receipt_btn = QPushButton("Receipt")
+        self.receipt_btn.setObjectName("GhostButton")
+        self.receipt_btn.setEnabled(tx.status == "completed")
+        self.receipt_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.receipt_btn.clicked.connect(lambda: self.receipt_clicked.emit(self.tx.id))
+        layout.addWidget(self.receipt_btn)
+
+
+class ReviewRow(QFrame):
+    """Single community review card displaying author, star rating, and comment."""
+
+    def __init__(self, review: Review, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("StatBox")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(4)
+
+        top = QHBoxLayout()
+        author = QLabel(review.user_name)
+        author.setStyleSheet("font-weight: 700;")
+        stars = "★" * review.rating + "☆" * (5 - review.rating)
+        stars_lbl = QLabel(f"{stars} ({review.rating}/5)")
+        stars_lbl.setObjectName("CardPrice")
+        date_lbl = QLabel(review.updated_at or review.created_at)
+        date_lbl.setObjectName("Caption")
+        top.addWidget(author)
+        top.addSpacing(8)
+        top.addWidget(stars_lbl)
+        top.addStretch(1)
+        top.addWidget(date_lbl)
+        lay.addLayout(top)
+
+        if review.comment:
+            body = QLabel(review.comment)
+            body.setObjectName("Subtitle")
+            body.setWordWrap(True)
+            lay.addWidget(body)

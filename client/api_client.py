@@ -7,7 +7,17 @@ from typing import Any
 
 import requests
 
-from client.models import CartItem, CheckoutResult, Game, Transaction, User
+from client.models import (
+    CartItem,
+    CheckoutResult,
+    CouponValidation,
+    Game,
+    Review,
+    Transaction,
+    User,
+    UserStats,
+    WishlistItem,
+)
 
 DEFAULT_API_BASE_URL = "http://127.0.0.1:5000"
 PAYMENT_METHODS = ("Cash", "Credit Card", "PayPal", "Visa")
@@ -175,13 +185,22 @@ class ApiClient:
         q: str = "",
         genre: str = "",
         exclude_owned: bool = False,
+        sort: str = "",
+        min_price: int | None = None,
+        max_price: int | None = None,
     ) -> list[Game]:
-        """List catalog games with optional search, genre, and ownership filters."""
+        """List catalog games with optional search, genre, ownership, sort, and price filters."""
         params: dict[str, str] = {"exclude_owned": "true" if exclude_owned else "false"}
         if q.strip():
             params["q"] = q.strip()
         if genre.strip() and genre.strip().lower() != "all":
             params["genre"] = genre.strip()
+        if sort.strip():
+            params["sort"] = sort.strip()
+        if min_price is not None:
+            params["min_price"] = str(int(min_price))
+        if max_price is not None:
+            params["max_price"] = str(int(max_price))
 
         data = self._request("GET", "/api/games", params=params)
         return [Game.from_dict(item) for item in data.get("games", [])]
@@ -232,15 +251,119 @@ class ApiClient:
         data = self._request("DELETE", "/api/cart", auth_required=True)
         return int(data.get("cleared_count", 0))
 
-    def checkout(self, payment_method: str) -> CheckoutResult:
+    def checkout(self, payment_method: str, coupon_code: str = "") -> CheckoutResult:
         """Complete checkout for all pending items in the user's cart."""
+        body: dict[str, Any] = {"payment_method": payment_method}
+        if coupon_code.strip():
+            body["coupon_code"] = coupon_code.strip()
         data = self._request(
             "POST",
             "/api/payments/checkout",
-            json_body={"payment_method": payment_method},
+            json_body=body,
             auth_required=True,
         )
         return CheckoutResult.from_dict(data)
+
+    def get_wishlist(self) -> list[WishlistItem]:
+        """Fetch the authenticated user's wishlist items."""
+        data = self._request("GET", "/api/wishlist", auth_required=True)
+        return [WishlistItem.from_dict(item) for item in data.get("items", [])]
+
+    def add_to_wishlist(self, game_id: int) -> WishlistItem:
+        """Save a game to the authenticated user's wishlist."""
+        data = self._request(
+            "POST",
+            "/api/wishlist",
+            json_body={"game_id": int(game_id)},
+            auth_required=True,
+        )
+        item_data = data.get("item")
+        if not isinstance(item_data, dict):
+            raise ApiError("Invalid wishlist item response from server.")
+        return WishlistItem.from_dict(item_data)
+
+    def remove_from_wishlist(self, game_id: int) -> int:
+        """Remove a game from the authenticated user's wishlist."""
+        data = self._request("DELETE", f"/api/wishlist/{int(game_id)}", auth_required=True)
+        return int(data.get("removed_game_id", game_id))
+
+    def move_wishlist_to_cart(self, game_id: int) -> CartItem:
+        """Atomically move a wishlisted game into the shopping cart."""
+        data = self._request(
+            "POST",
+            f"/api/wishlist/{int(game_id)}/move-to-cart",
+            auth_required=True,
+        )
+        item_data = data.get("item")
+        if not isinstance(item_data, dict):
+            raise ApiError("Invalid cart item response from server.")
+        return CartItem.from_dict(item_data)
+
+    def get_reviews(self, game_id: int) -> tuple[list[Review], float | None, int]:
+        """Fetch reviews and aggregate rating for a game."""
+        data = self._request("GET", f"/api/games/{int(game_id)}/reviews")
+        reviews = [Review.from_dict(r) for r in data.get("reviews", [])]
+        raw_avg = data.get("average_rating")
+        avg = float(raw_avg) if isinstance(raw_avg, (int, float)) else None
+        count = int(data.get("review_count", len(reviews)))
+        return reviews, avg, count
+
+    def submit_review(self, game_id: int, rating: int, comment: str) -> Review:
+        """Create or update the authenticated user's review for an owned game."""
+        data = self._request(
+            "POST",
+            f"/api/games/{int(game_id)}/reviews",
+            json_body={"rating": int(rating), "comment": comment},
+            auth_required=True,
+        )
+        review_data = data.get("review")
+        if not isinstance(review_data, dict):
+            raise ApiError("Invalid review response from server.")
+        return Review.from_dict(review_data)
+
+    def delete_review(self, game_id: int) -> int:
+        """Delete the authenticated user's review for a game."""
+        data = self._request(
+            "DELETE",
+            f"/api/games/{int(game_id)}/reviews/me",
+            auth_required=True,
+        )
+        return int(data.get("deleted_game_id", game_id))
+
+    def validate_coupon(self, code: str) -> CouponValidation:
+        """Validate a promo code against the authenticated user's current cart."""
+        data = self._request(
+            "POST",
+            "/api/coupons/validate",
+            json_body={"code": code.strip()},
+            auth_required=True,
+        )
+        return CouponValidation.from_dict(data)
+
+    def get_user_stats(self) -> UserStats:
+        """Fetch aggregated spending and engagement statistics for the current user."""
+        data = self._request("GET", "/api/users/me/stats", auth_required=True)
+        return UserStats.from_dict(data)
+
+    def get_receipt_markdown(self, tx_id: int) -> str:
+        """Fetch a formatted Markdown receipt for a completed transaction."""
+        if not self.token:
+            raise ApiError("Authentication required. Please sign in.", status_code=401)
+        headers = {"Authorization": f"Bearer {self.token}", "Accept": "text/markdown"}
+        url = f"{self.base_url}/api/transactions/{int(tx_id)}/receipt"
+        try:
+            response = self.session.request(
+                method="GET",
+                url=url,
+                params={"format": "markdown"},
+                headers=headers,
+                timeout=self.timeout,
+            )
+        except requests.RequestException as exc:
+            raise ApiError(f"Could not connect to server at {self.base_url}: {exc}") from exc
+        if response.status_code >= 400:
+            raise ApiError("Could not load receipt.", status_code=response.status_code)
+        return response.text
 
     def get_transactions(self) -> list[Transaction]:
         """Fetch transaction history for the authenticated user."""
