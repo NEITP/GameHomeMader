@@ -1,0 +1,10 @@
+title = "GameHomeMader Gitleaks Policy"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic test fixtures only"
+paths = [
+  '''^tests/''',
+]

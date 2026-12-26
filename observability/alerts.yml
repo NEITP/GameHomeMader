@@ -1,0 +1,23 @@
+groups:
+  - name: gamestraders-golden-signals
+    rules:
+      - alert: GamesTradersHighErrorRate
+        expr: |
+          (rate(gamestraders_http_errors_total[5m]) / clamp_min(rate(gamestraders_http_requests_total[5m]), 0.001)) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          service: gamehomemader
+        annotations:
+          summary: "Games Traders API HTTP 5xx error rate > 5%"
+          runbook: "docs/operations/incident-runbook.md"
+
+      - alert: GamesTradersDown
+        expr: up{job="gamestraders-api"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: gamehomemader
+        annotations:
+          summary: "Games Traders API scrape target unreachable"
+          runbook: "docs/operations/incident-runbook.md"

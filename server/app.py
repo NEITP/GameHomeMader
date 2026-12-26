@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from typing import Any, Mapping
 
-from flask import Flask, jsonify, request
+from flask import Flask, Response, jsonify, request
 from werkzeug.exceptions import HTTPException
 
 from server.auth import AuthRateLimiter
@@ -49,9 +51,16 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
         db.seed_demo_data()
     app.extensions["db"] = db
     app.extensions["auth_rate_limiter"] = AuthRateLimiter()
+    started_at = time.monotonic()
+    metrics_lock = threading.Lock()
+    http_metrics = {"requests": 0, "errors": 0}
 
     @app.after_request
     def apply_security_headers(response):
+        with metrics_lock:
+            http_metrics["requests"] += 1
+            if response.status_code >= 500:
+                http_metrics["errors"] += 1
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
@@ -82,6 +91,26 @@ def create_app(config: Mapping[str, Any] | None = None) -> Flask:
         transactions_bp,
     ):
         app.register_blueprint(blueprint)
+
+    @app.get("/metrics")
+    def prometheus_metrics():
+        with metrics_lock:
+            req_total = http_metrics["requests"]
+            err_total = http_metrics["errors"]
+        uptime = max(0.0, time.monotonic() - started_at)
+        body = "\n".join([
+            "# HELP gamestraders_process_uptime_seconds Seconds since server started.",
+            "# TYPE gamestraders_process_uptime_seconds gauge",
+            f"gamestraders_process_uptime_seconds {uptime:.3f}",
+            "# HELP gamestraders_http_requests_total Total HTTP requests handled.",
+            "# TYPE gamestraders_http_requests_total counter",
+            f"gamestraders_http_requests_total {req_total}",
+            "# HELP gamestraders_http_errors_total Total HTTP 5xx responses.",
+            "# TYPE gamestraders_http_errors_total counter",
+            f"gamestraders_http_errors_total {err_total}",
+            "",
+        ])
+        return Response(body, mimetype="text/plain; version=0.0.4; charset=utf-8")
 
     @app.errorhandler(HTTPException)
     def handle_http_error(exc: HTTPException):
