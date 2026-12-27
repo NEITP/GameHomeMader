@@ -1,6 +1,17 @@
 groups:
   - name: gamestraders-golden-signals
     rules:
+      - alert: ErrorBudgetBurnFast
+        expr: |
+          (rate(gamestraders_http_errors_total[5m]) / clamp_min(rate(gamestraders_http_requests_total[5m]), 0.001)) > (14.4 * (1 - 0.999))
+        for: 2m
+        labels:
+          severity: critical
+          service: gamehomemader
+        annotations:
+          summary: "Fast error budget burn (14.4x on 99.9% SLO)"
+          runbook: "docs/operations/incident-runbook.md"
+
       - alert: GamesTradersHighErrorRate
         expr: |
           (rate(gamestraders_http_errors_total[5m]) / clamp_min(rate(gamestraders_http_requests_total[5m]), 0.001)) > 0.05
